@@ -1,0 +1,973 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>数据处理工具</title>
+    <script src="./vue.global.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: "PingFang SC", "Microsoft YaHei", sans-serif; background: #f5f5f5; }
+        .upload-area { transition: all 0.3s; }
+        .upload-area:hover { border-color: #3b82f6; background: #eff6ff; }
+        .upload-area.dragover { border-color: #3b82f6; background: #dbeafe; }
+        .marked-error { background-color: #ffeb3b !important; border-bottom: 2px solid #f44336; color: #000 !important; font-weight: bold; cursor: pointer; }
+        .marked-error:hover { background-color: #fdd835 !important; }
+        .diff-ins { background: #dcfce7; color: #166534; text-decoration: none; border-bottom: 1px solid #22c55e; }
+        .diff-del { background: #fee2e2; color: #991b1b; text-decoration: line-through; opacity: 0.7; }
+        .video-wall { background: #000; border-radius: 4px; padding: 10px; display: flex; overflow-x: auto; gap: 10px; min-height: 120px; }
+        .video-item { flex: 0 0 auto; width: 300px; }
+        video { width: 100%; display: block; }
+        
+        /* Custom Dialog Styles */
+        .custom-dialog-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.5);
+            z-index: 100;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .custom-dialog {
+            background: white;
+            border-radius: 12px;
+            padding: 24px;
+            min-width: 320px;
+            max-width: 90%;
+            max-height: 80vh;
+            overflow-y: auto;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3), 0 10px 20px rgba(0, 0, 0, 0.2);
+            animation: dialogFadeIn 0.2s ease-out;
+        }
+        @keyframes dialogFadeIn {
+            from {
+                opacity: 0;
+                transform: scale(0.95) translateY(-10px);
+            }
+            to {
+                opacity: 1;
+                transform: scale(1) translateY(0);
+            }
+        }
+        .custom-dialog-title {
+            font-size: 18px;
+            font-weight: 600;
+            color: #1f2937;
+            margin-bottom: 16px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .custom-dialog-title.warning {
+            color: #d97706;
+        }
+        .custom-dialog-title.error {
+            color: #dc2626;
+        }
+        .custom-dialog-title.info {
+            color: #2563eb;
+        }
+        .custom-dialog-message {
+            font-size: 14px;
+            color: #4b5563;
+            line-height: 1.6;
+            white-space: pre-wrap;
+            margin-bottom: 24px;
+        }
+        .custom-dialog-actions {
+            display: flex;
+            gap: 12px;
+            justify-content: flex-end;
+        }
+        .custom-dialog-btn {
+            padding: 8px 20px;
+            border-radius: 6px;
+            font-size: 14px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.2s;
+            border: none;
+        }
+        .custom-dialog-btn.primary {
+            background: #3b82f6;
+            color: white;
+        }
+        .custom-dialog-btn.primary:hover {
+            background: #2563eb;
+        }
+        .custom-dialog-btn.secondary {
+            background: #f3f4f6;
+            color: #374151;
+        }
+        .custom-dialog-btn.secondary:hover {
+            background: #e5e7eb;
+        }
+        .custom-dialog-btn.danger {
+            background: #dc2626;
+            color: white;
+        }
+        .custom-dialog-btn.danger:hover {
+            background: #b91c1c;
+        }
+    </style>
+</head>
+<body>
+    <div id="app">
+        <!-- Header -->
+        <div class="bg-white border-b border-gray-200 px-6 py-4 sticky top-0 z-50">
+            <div class="flex items-center justify-between">
+                <div class="flex items-center gap-8">
+                    <h1 class="text-lg font-bold text-gray-800">数据处理工具</h1>
+                    <div class="flex gap-2">
+                        <button 
+                            @click="activeTab = 'merge'"
+                            :class="['px-4 py-2 rounded-md text-sm font-medium transition-colors',
+                                activeTab === 'merge' ? 'bg-blue-500 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200']">
+                            JSON文件合并
+                        </button>
+                        <button 
+                            @click="activeTab = 'video'"
+                            :class="['px-4 py-2 rounded-md text-sm font-medium transition-colors',
+                                activeTab === 'video' ? 'bg-blue-500 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200']">
+                            视频时长分类
+                        </button>
+                    </div>
+                </div>
+                <div class="flex items-center gap-4">
+                    <label class="text-sm text-gray-600">配置字段：</label>
+                    <input 
+                        type="text" 
+                        v-model="subtaskIdField"
+                        class="px-3 py-1 border border-gray-300 rounded text-sm w-40"
+                        placeholder="subtask_id">
+                </div>
+            </div>
+        </div>
+
+        <!-- Tab: JSON Merge -->
+        <div v-if="activeTab === 'merge'" class="p-6 max-w-6xl mx-auto">
+            <!-- Upload Area -->
+            <div 
+                class="upload-area border-2 border-dashed border-gray-300 rounded-lg p-12 text-center cursor-pointer mb-6"
+                :class="{ 'dragover': isDragover }"
+                @click="triggerFileInput"
+                @dragover.prevent="isDragover = true"
+                @dragleave="isDragover = false"
+                @drop.prevent="handleDrop">
+                <input type="file" ref="fileInput" class="hidden" multiple accept=".json" @change="handleFileSelect">
+                <div class="text-5xl mb-4">📁</div>
+                <p class="text-gray-600">拖拽JSON文件到这里，或<span class="text-blue-500 font-semibold underline">点击选择文件</span></p>
+            </div>
+
+            <!-- File List -->
+            <div v-if="selectedFiles.length > 0" class="bg-white rounded-lg p-4 mb-6 shadow-sm">
+                <h3 class="text-sm font-semibold text-gray-700 mb-3">已选择的文件：</h3>
+                <div class="space-y-2">
+                    <div v-for="(file, index) in selectedFiles" :key="index" 
+                        class="flex items-center justify-between bg-gray-50 px-4 py-2 rounded">
+                        <div class="flex items-center gap-4">
+                            <span class="text-gray-800">{{ file.name }}</span>
+                            <span class="text-gray-400 text-sm">{{ formatFileSize(file.size) }}</span>
+                        </div>
+                        <button @click="removeFile(index)" class="text-red-500 hover:text-red-700 text-sm">删除</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Controls -->
+            <div class="flex gap-3 mb-6">
+                <button 
+                    @click="mergeFiles"
+                    :disabled="selectedFiles.length < 2"
+                    :class="['px-6 py-2 rounded-md font-medium transition-colors',
+                        selectedFiles.length >= 2 
+                            ? 'bg-blue-500 text-white hover:bg-blue-600' 
+                            : 'bg-gray-300 text-gray-500 cursor-not-allowed']">
+                    合并文件
+                </button>
+                <button 
+                    v-if="selectedFiles.length > 0"
+                    @click="clearAll"
+                    class="px-6 py-2 rounded-md font-medium bg-gray-100 text-gray-700 hover:bg-gray-200">
+                    清空列表
+                </button>
+            </div>
+
+            <!-- Result Section -->
+            <div v-if="mergedData" class="bg-white rounded-lg p-6 shadow-sm">
+                <!-- Stats -->
+                <div class="grid grid-cols-3 gap-6 mb-6">
+                    <div class="bg-blue-50 rounded-lg p-4 text-center">
+                        <div class="text-3xl font-bold text-blue-600">{{ mergedData.length }}</div>
+                        <div class="text-sm text-gray-600 mt-1">总记录数</div>
+                    </div>
+                    <div class="bg-orange-50 rounded-lg p-4 text-center">
+                        <div class="text-3xl font-bold text-orange-600">{{ itemsWithErrors }}</div>
+                        <div class="text-sm text-gray-600 mt-1">有错误的记录</div>
+                    </div>
+                    <div class="bg-red-50 rounded-lg p-4 text-center">
+                        <div class="text-3xl font-bold text-red-600">{{ totalErrors }}</div>
+                        <div class="text-sm text-gray-600 mt-1">错误标记总数</div>
+                    </div>
+                </div>
+
+                <!-- Actions -->
+                <div class="flex gap-3 mb-4">
+                    <button @click="openPreviewModal" class="px-4 py-2 bg-blue-500 text-white rounded hover:bg-blue-600">
+                        查看合并记录
+                    </button>
+                    <button @click="downloadMergedData" class="px-4 py-2 bg-green-500 text-white rounded hover:bg-green-600">
+                        下载合并结果
+                    </button>
+                    <button @click="backToUpload" class="px-4 py-2 bg-gray-100 text-gray-700 rounded hover:bg-gray-200">
+                        重新选择文件
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Tab: Video Duration Classification -->
+        <div v-if="activeTab === 'video'" class="p-6 max-w-6xl mx-auto">
+            <!-- Upload HTML -->
+            <div 
+                class="upload-area border-2 border-dashed border-gray-300 rounded-lg p-12 text-center cursor-pointer mb-6"
+                :class="{ 'dragover': isDragoverVideo }"
+                @click="triggerHtmlInput"
+                @dragover.prevent="isDragoverVideo = true"
+                @dragleave="isDragoverVideo = false"
+                @drop.prevent="handleHtmlDrop">
+                <input type="file" ref="htmlInput" class="hidden" accept=".html" @change="handleHtmlSelect">
+                <div class="text-5xl mb-4">📄</div>
+                <p class="text-gray-600">拖拽HTML文件到这里，或<span class="text-blue-500 font-semibold underline">点击选择文件</span></p>
+            </div>
+
+            <!-- Loading State -->
+            <div v-if="isLoadingVideos" class="bg-white rounded-lg p-6 shadow-sm text-center">
+                <div class="text-lg text-gray-600">正在加载视频信息...</div>
+                <div class="text-sm text-gray-400 mt-2">{{ loadedCount }} / {{ totalCount }}</div>
+            </div>
+
+            <!-- Classification Results -->
+            <div v-if="videoClassification.length > 0 && !isLoadingVideos" class="bg-white rounded-lg p-6 shadow-sm">
+                <!-- Overall Stats -->
+                <div class="grid grid-cols-4 gap-4 mb-6">
+                    <div class="bg-blue-50 rounded-lg p-4 text-center">
+                        <div class="text-2xl font-bold text-blue-600">{{ videoClassification.length }}</div>
+                        <div class="text-xs text-gray-600 mt-1">总记录数</div>
+                    </div>
+                    <div class="bg-green-50 rounded-lg p-4 text-center">
+                        <div class="text-2xl font-bold text-green-600">{{ totalVideoDuration }}</div>
+                        <div class="text-xs text-gray-600 mt-1">总时长(秒)</div>
+                    </div>
+                    <div class="bg-purple-50 rounded-lg p-4 text-center">
+                        <div class="text-2xl font-bold text-purple-600">{{ totalShotCount }}</div>
+                        <div class="text-xs text-gray-600 mt-1">镜头总数</div>
+                    </div>
+                    <div class="bg-orange-50 rounded-lg p-4 text-center">
+                        <div class="text-2xl font-bold text-orange-600">{{ videoDurationAvg }}</div>
+                        <div class="text-xs text-gray-600 mt-1">平均时长(秒)</div>
+                    </div>
+                </div>
+
+                <!-- Duration Distribution -->
+                <h3 class="text-sm font-semibold text-gray-700 mb-3">时长分布</h3>
+                <div class="flex gap-2 mb-6">
+                    <div v-for="range in durationRangesVideo" :key="range.label" 
+                        class="flex-1 bg-gray-100 rounded-lg p-3 text-center">
+                        <div class="text-lg font-bold" :class="range.color">{{ range.items.length }}</div>
+                        <div class="text-xs text-gray-500">{{ range.label }}</div>
+                    </div>
+                </div>
+
+                <!-- Detail Table -->
+                <h3 class="text-sm font-semibold text-gray-700 mb-3">详细分类</h3>
+                <div class="overflow-x-auto max-h-96 overflow-y-auto">
+                    <table class="w-full text-sm">
+                        <thead class="bg-gray-50 sticky top-0">
+                            <tr>
+                                <th class="px-4 py-2 text-left w-16">#</th>
+                                <th class="px-4 py-2 text-left w-32">ID</th>
+                                <th class="px-4 py-2 text-left">视频链接</th>
+                                <th class="px-4 py-2 text-center w-24">时长</th>
+                                <th class="px-4 py-2 text-center w-24">镜头数</th>
+                                <th class="px-4 py-2 text-center w-30">分类</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="(item, index) in videoClassification" :key="index" class="border-t hover:bg-gray-50">
+                                <td class="px-4 py-2">{{ index + 1 }}</td>
+                                <td class="px-4 py-2 text-xs">{{ item.id }}</td>
+                                <td class="px-4 py-2">
+                                    <div class="flex flex-wrap gap-1">
+                                        <span v-for="(url, i) in item.videos" :key="i" 
+                                            class="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded">
+                                            视频{{ i + 1 }}
+                                        </span>
+                                    </div>
+                                </td>
+                                <td class="px-4 py-2 text-center font-medium">{{ item.duration }}秒</td>
+                                <td class="px-4 py-2 text-center">{{ item.shots }}</td>
+                                <td class="px-4 py-2 text-center shrink-0">
+                                    <span :class="getDurationClass(item.duration)">
+                                        {{ getDurationCategory(item.duration) }}
+                                    </span>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- Custom Dialog -->
+        <div v-if="showDialog" class="custom-dialog-overlay" @click.self="closeDialog">
+            <div class="custom-dialog">
+                <div :class="['custom-dialog-title', dialogType]">
+                    <span>{{ dialogIcon }}</span>
+                    {{ dialogTitle }}
+                </div>
+                <div class="custom-dialog-message">{{ dialogMessage }}</div>
+                <div class="custom-dialog-actions">
+                    <button v-if="dialogType === 'confirm'" @click="handleDialogCancel" class="custom-dialog-btn secondary">取消</button>
+                    <button @click="handleDialogConfirm" :class="['custom-dialog-btn', dialogType === 'confirm' ? 'primary' : 'secondary']">确定</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Preview Modal -->
+        <div v-if="showPreviewModal" class="fixed inset-0 bg-black/50 z-50 flex items-start justify-center p-4" @click.self="closePreviewModal">
+            <div class="bg-white rounded-lg shadow-xl w-full max-w-6xl my-4 max-h-[90vh] flex flex-col">
+                <!-- Header (fixed) -->
+                <div class="flex-shrink-0 bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between rounded-t-lg">
+                    <h2 class="text-lg font-bold text-gray-800">合并记录预览</h2>
+                    <button @click="closePreviewModal" class="text-gray-400 hover:text-gray-600 text-2xl">&times;</button>
+                </div>
+                
+                <!-- Upload HTML Section -->
+                <div v-if="!htmlVideoData" class="flex-shrink-0 bg-gray-50 px-6 py-4 border-b">
+                    <div class="border-2 border-dashed border-gray-300 rounded-lg p-6 text-center cursor-pointer hover:border-blue-500"
+                        @click="triggerHtmlUpload"
+                        @dragover.prevent="isDragoverHtml = true"
+                        @dragleave="isDragoverHtml = false"
+                        @drop.prevent="handleHtmlDrop">
+                        <input type="file" ref="htmlUploadInput" class="hidden" accept=".html" @change="handleHtmlUpload">
+                        <div class="text-3xl mb-2">📄</div>
+                        <p class="text-gray-600">点击选择或拖拽HTML文件到这里加载视频</p>
+                        <p class="text-gray-400 text-sm mt-1">需要包含videos字段的HTML文件</p>
+                    </div>
+                </div>
+                <div v-else class="flex-shrink-0 bg-green-50 px-6 py-2 border-b flex items-center justify-between">
+                    <span class="text-sm text-green-700">✓ 已加载视频数据</span>
+                    <button @click="htmlVideoData = null" class="text-sm text-red-500 hover:text-red-700">重新上传</button>
+                </div>
+                
+                <!-- Pager -->
+                <div class="flex-shrink-0 bg-gray-50 px-6 py-3 flex items-center gap-4 border-b">
+                    <span class="text-sm text-gray-600">{{ mergedData.length }} 条记录</span>
+                    <button @click="prevPage" :disabled="previewPage === 0" class="px-3 py-1 text-sm bg-white border border-gray-300 rounded disabled:opacity-50 hover:bg-gray-50">上一页</button>
+                    <span class="text-sm">第 {{ previewPage + 1 }} / {{ totalPages }} 页</span>
+                    <button @click="nextPage" :disabled="previewPage >= totalPages - 1" class="px-3 py-1 text-sm bg-white border border-gray-300 rounded disabled:opacity-50 hover:bg-gray-50">下一页</button>
+                </div>
+
+                <!-- Cards (scrollable) -->
+                <div class="flex-1 overflow-y-auto p-6">
+                    <div v-for="(item, idx) in pagedPreviewData" :key="idx" class="mb-8 border border-gray-200 rounded-lg overflow-hidden">
+                        <div class="bg-gray-50 px-4 py-3 border-b border-gray-200 flex justify-between items-center">
+                            <div class="font-semibold text-blue-600">#{{ item._index }} {{ subtaskIdField }}: {{ item[subtaskIdField] }}</div>
+                            <div v-if="item.reviewer" class="text-sm text-gray-500">标注人: {{ item.reviewer }}</div>
+                        </div>
+                        
+                        <!-- Videos -->
+                        <div class="video-wall" v-if="getVideosForItem(item[subtaskIdField]).length">
+                            <div v-for="(url, vidx) in getVideosForItem(item[subtaskIdField])" :key="vidx" class="video-item">
+                                <video :src="url" controls></video>
+                            </div>
+                        </div>
+
+                        <!-- Text Content -->
+                        <div class="p-4">
+                            <div v-if="item.caption_diff" class="mb-3 text-sm text-gray-500 border-l-4 border-orange-400 pl-3">
+                                <strong>修改轨迹：</strong>
+                                <span v-html="item.caption_diff"></span>
+                            </div>
+                            <div class="text-sm text-gray-700">
+                                <strong class="text-blue-600 block mb-2">待检文本：</strong>
+                                <div class="p-3 bg-gray-50 rounded whitespace-pre-wrap" v-html="highlightErrors(item, item.error_marks || [])"></div>
+                            </div>
+                        </div>
+
+                        <!-- Error Marks -->
+                        <div v-if="item.error_marks && item.error_marks.length" class="px-4 pb-4">
+                            <div class="bg-red-50 border border-red-200 rounded p-3">
+                                <strong class="text-red-600">已标记错误 ({{ item.error_marks.length }})：</strong>
+                                <div class="mt-2 space-y-1">
+                                    <div v-for="(err, eidx) in item.error_marks" :key="eidx" class="text-sm">
+                                        <span class="bg-red-500 text-white px-2 py-0.5 rounded text-xs">错误</span>
+                                        <span class="ml-2">"{{ err.text }}"</span>
+                                        <span v-if="err.comment" class="text-gray-500 ml-2">[{{ err.comment }}]</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const { createApp } = Vue;
+
+        createApp({
+            data() {
+                return {
+                    activeTab: 'merge',
+                    subtaskIdField: 'subtask_id',
+                    isDragover: false,
+                    isDragoverVideo: false,
+                    isDragoverHtml: false,
+                    selectedFiles: [],
+                    mergedData: null,
+                    showPreviewModal: false,
+                    previewPage: 0,
+                    pageSize: 5,
+                    htmlVideoData: null,
+                    videoClassification: [],
+                    isLoadingVideos: false,
+                    loadedCount: 0,
+                    totalCount: 0,
+                    durationRangesVideo: [
+                        { label: '0-20秒', min: 0, max: 20, items: [], color: 'text-green-600' },
+                        { label: '20-40秒', min: 20, max: 40, items: [], color: 'text-blue-600' },
+                        { label: '40-60秒', min: 40, max: 60, items: [], color: 'text-orange-600' },
+                        { label: '60秒以上', min: 60, max: Infinity, items: [], color: 'text-red-600' }
+                    ],
+                    // Custom Dialog
+                    showDialog: false,
+                    dialogType: 'info', // 'info', 'warning', 'error', 'confirm'
+                    dialogTitle: '',
+                    dialogMessage: '',
+                    dialogCallback: null
+                };
+            },
+            computed: {
+                itemsWithErrors() {
+                    if (!this.mergedData) return 0;
+                    return this.mergedData.filter(item => item.error_marks && item.error_marks.length > 0).length;
+                },
+                totalErrors() {
+                    if (!this.mergedData) return 0;
+                    return this.mergedData.reduce((sum, item) => sum + (item.error_marks ? item.error_marks.length : 0), 0);
+                },
+                totalPages() {
+                    if (!this.mergedData) return 0;
+                    return Math.ceil(this.mergedData.length / this.pageSize);
+                },
+                pagedPreviewData() {
+                    if (!this.mergedData) return [];
+                    const start = this.previewPage * this.pageSize;
+                    const end = Math.min(start + this.pageSize, this.mergedData.length);
+                    return this.mergedData.slice(start, end).map((item, idx) => ({
+                        ...item,
+                        _index: start + idx + 1
+                    }));
+                },
+                totalVideoDuration() {
+                    const total = this.videoClassification.reduce((sum, item) => sum + item.duration, 0);
+                    return total.toFixed(1);
+                },
+                totalShotCount() {
+                    return this.videoClassification.reduce((sum, item) => sum + item.shots, 0);
+                },
+                videoDurationAvg() {
+                    if (this.videoClassification.length === 0) return 0;
+                    const total = this.videoClassification.reduce((sum, item) => sum + item.duration, 0);
+                    return (total / this.videoClassification.length).toFixed(1);
+                },
+                dialogIcon() {
+                    switch (this.dialogType) {
+                        case 'warning': return '⚠️';
+                        case 'error': return '❌';
+                        case 'confirm': return '❓';
+                        default: return 'ℹ️';
+                    }
+                }
+            },
+            methods: {
+                // Custom Dialog Methods
+                showAlert(message, type = 'info', title = '') {
+                    return new Promise((resolve) => {
+                        this.dialogType = type;
+                        this.dialogTitle = title || (type === 'error' ? '错误' : type === 'warning' ? '警告' : '提示');
+                        this.dialogMessage = message;
+                        this.dialogCallback = resolve;
+                        this.showDialog = true;
+                    });
+                },
+                showConfirm(message, title = '确认') {
+                    return new Promise((resolve) => {
+                        this.dialogType = 'confirm';
+                        this.dialogTitle = title;
+                        this.dialogMessage = message;
+                        this.dialogCallback = resolve;
+                        this.showDialog = true;
+                    });
+                },
+                closeDialog() {
+                    this.showDialog = false;
+                },
+                handleDialogConfirm() {
+                    this.showDialog = false;
+                    if (this.dialogCallback) {
+                        this.dialogCallback(this.dialogType === 'confirm');
+                    }
+                },
+                handleDialogCancel() {
+                    this.showDialog = false;
+                    if (this.dialogCallback) {
+                        this.dialogCallback(false);
+                    }
+                },
+                triggerFileInput() {
+                    this.$refs.fileInput.click();
+                },
+                triggerHtmlInput() {
+                    this.$refs.htmlInput.click();
+                },
+                triggerHtmlUpload() {
+                    this.$refs.htmlUploadInput.click();
+                },
+                handleDrop(e) {
+                    this.isDragover = false;
+                    const files = Array.from(e.dataTransfer.files).filter(f => f.name.endsWith('.json'));
+                    this.addFiles(files);
+                },
+                handleHtmlDrop(e) {
+                    this.isDragoverVideo = false;
+                    const files = Array.from(e.dataTransfer.files).filter(f => f.name.endsWith('.html'));
+                    if (files.length > 0) {
+                        this.processHtmlFile(files[0]);
+                    }
+                },
+                handleFileSelect(e) {
+                    const files = Array.from(e.target.files);
+                    this.addFiles(files);
+                    e.target.value = '';
+                },
+                handleHtmlSelect(e) {
+                    const files = Array.from(e.target.files);
+                    if (files.length > 0) {
+                        this.processHtmlFile(files[0]);
+                    }
+                    e.target.value = '';
+                },
+                handleHtmlUpload(e) {
+                    const files = Array.from(e.target.files);
+                    if (files.length > 0) {
+                        this.processHtmlFileForPreview(files[0]);
+                    }
+                    e.target.value = '';
+                },
+                async processHtmlFileForPreview(file) {
+                    try {
+                        const text = await this.readFileText(file);
+                        const dataMatch = text.match(/const\s+data\s*=\s*(\[[\s\S]*?\]);/);
+                        if (dataMatch) {
+                            const dataArray = JSON.parse(dataMatch[1]);
+                            if (Array.isArray(dataArray) && dataArray.length > 0) {
+                                if (!dataArray[0].hasOwnProperty(this.subtaskIdField)) {
+                                    await this.showAlert(`HTML文件中的数据缺少"${this.subtaskIdField}"字段`, 'error');
+                                    return;
+                                }
+                                if (!dataArray[0].hasOwnProperty('videos')) {
+                                    await this.showAlert('HTML文件中的数据缺少videos字段', 'error');
+                                    return;
+                                }
+                                this.htmlVideoData = dataArray;
+                            } else {
+                                await this.showAlert('HTML文件中未找到有效的数据', 'warning');
+                            }
+                        } else {
+                            await this.showAlert('无法从HTML文件中提取数据', 'error');
+                        }
+                    } catch (error) {
+                        await this.showAlert('读取文件失败：' + error.message, 'error');
+                    }
+                },
+                getVideosForItem(subtaskId) {
+                    if (!this.htmlVideoData) return [];
+                    const item = this.htmlVideoData.find(d => d[this.subtaskIdField] === subtaskId);
+                    if (item && item.videos && Array.isArray(item.videos)) {
+                        return item.videos;
+                    }
+                    return [];
+                },
+                readFileText(file) {
+                    return new Promise((resolve, reject) => {
+                        const reader = new FileReader();
+                        reader.onload = (e) => resolve(e.target.result);
+                        reader.onerror = () => reject(new Error('读取文件失败'));
+                        reader.readAsText(file);
+                    });
+                },
+                addFiles(files) {
+                    files.forEach(file => {
+                        if (!this.selectedFiles.find(f => f.name === file.name)) {
+                            this.selectedFiles.push(file);
+                        }
+                    });
+                },
+                removeFile(index) {
+                    this.selectedFiles.splice(index, 1);
+                },
+                clearAll() {
+                    this.selectedFiles = [];
+                    this.mergedData = null;
+                    this.showPreviewModal = false;
+                },
+                backToUpload() {
+                    this.mergedData = null;
+                    this.selectedFiles = [];
+                },
+                formatFileSize(bytes) {
+                    return (bytes / 1024).toFixed(2) + ' KB';
+                },
+                async mergeFiles() {
+                    if (this.selectedFiles.length < 2) return;
+
+                    try {
+                        const allData = await Promise.all(this.selectedFiles.map(file => this.readFile(file)));
+                        
+                        // Validate subtask_id existence in all files
+                        for (let i = 0; i < allData.length; i++) {
+                            const dataArray = allData[i];
+                            const fileName = this.selectedFiles[i].name;
+                            
+                            if (dataArray.length > 0) {
+                                const firstItem = dataArray[0];
+                                if (!firstItem.hasOwnProperty(this.subtaskIdField)) {
+                                    await this.showAlert(`文件 "${fileName}" 格式有误：缺少 "${this.subtaskIdField}" 字段`, 'error');
+                                    return;
+                                }
+                            }
+                        }
+
+                        // Validate that all files have the same subtask_id values
+                        const firstFileSubtaskIds = new Set(allData[0].map(item => item[this.subtaskIdField]));
+                        
+                        for (let i = 1; i < allData.length; i++) {
+                            const currentFileSubtaskIds = new Set(allData[i].map(item => item[this.subtaskIdField]));
+                            
+                            // Check if subtask_ids match between files
+                            const firstFileIdsArray = Array.from(firstFileSubtaskIds);
+                            const currentFileIdsArray = Array.from(currentFileSubtaskIds);
+                            
+                            // Check if all subtask_ids in first file exist in current file
+                            const hasMatch = firstFileIdsArray.every(id => currentFileSubtaskIds.has(id)) && 
+                                           currentFileIdsArray.every(id => firstFileSubtaskIds.has(id));
+                            
+                            if (!hasMatch) {
+                                await this.showAlert(`文件 "${this.selectedFiles[i].name}" 的 "${this.subtaskIdField}" 与第一个文件不一致，无法合并。\n\n所有文件的 "${this.subtaskIdField}" 必须完全对应相同。`, 'error');
+                                return;
+                            }
+                        }
+
+                        // Find conflicts and prepare confirmation message
+                        const conflicts = this.findConflicts(allData);
+                        
+                        if (conflicts.length > 0) {
+                            let message = '发现以下数据存在冲突（多个文件包含同一ID的错误信息）：\n\n';
+                            conflicts.forEach(c => {
+                                message += `${c.subtaskId}\n`;
+                                c.files.forEach(f => {
+                                    message += `  - ${f.fileName}: ${f.errorCount} 个错误标记\n`;
+                                });
+                                message += `  将使用: ${c.selectedFile} (${c.selectedCount} 个错误标记)\n\n`;
+                            });
+                            message += '是否继续合并？';
+                            
+                            const confirmed = await this.showConfirm(message, '合并确认');
+                            if (!confirmed) {
+                                return;
+                            }
+                        }
+
+                        this.mergedData = this.mergeJsonData(allData);
+                        this.previewPage = 0;
+                    } catch (error) {
+                        await this.showAlert('读取文件失败：' + error.message, 'error');
+                    }
+                },
+                findConflicts(allData) {
+                    const conflicts = [];
+                    const idToFilesMap = new Map();
+
+                    // Build map of subtask_id -> array of {fileName, errorCount, item}
+                    allData.forEach((dataArray, fileIndex) => {
+                        const fileName = this.selectedFiles[fileIndex].name;
+                        dataArray.forEach(item => {
+                            const subtaskId = item[this.subtaskIdField];
+                            const errorCount = (item.error_marks && item.error_marks.length) || 0;
+                            
+                            if (!idToFilesMap.has(subtaskId)) {
+                                idToFilesMap.set(subtaskId, []);
+                            }
+                            idToFilesMap.get(subtaskId).push({
+                                fileName,
+                                errorCount,
+                                item
+                            });
+                        });
+                    });
+
+                    // Find IDs that have errors in multiple files
+                    idToFilesMap.forEach((files, subtaskId) => {
+                        const filesWithErrors = files.filter(f => f.errorCount > 0);
+                        if (filesWithErrors.length > 1) {
+                            // Find the file with the most errors
+                            let selected = filesWithErrors[0];
+                            filesWithErrors.forEach(f => {
+                                if (f.errorCount > selected.errorCount) {
+                                    selected = f;
+                                }
+                            });
+                            
+                            conflicts.push({
+                                subtaskId,
+                                files: filesWithErrors,
+                                selectedFile: selected.fileName,
+                                selectedCount: selected.errorCount
+                            });
+                        }
+                    });
+
+                    return conflicts;
+                },
+                readFile(file) {
+                    return new Promise((resolve, reject) => {
+                        const reader = new FileReader();
+                        reader.onload = (e) => {
+                            try {
+                                const data = JSON.parse(e.target.result);
+                                if (!Array.isArray(data)) {
+                                    reject(new Error(`${file.name} 不是有效的JSON数组`));
+                                    return;
+                                }
+                                resolve(data);
+                            } catch (error) {
+                                reject(new Error(`${file.name} 解析失败：${error.message}`));
+                            }
+                        };
+                        reader.onerror = () => reject(new Error(`${file.name} 读取失败`));
+                        reader.readAsText(file);
+                    });
+                },
+                mergeJsonData(allData) {
+                    const subtaskMap = new Map();
+                    const subtaskOrder = [];
+
+                    allData.forEach(dataArray => {
+                        dataArray.forEach(item => {
+                            const subtaskId = item[this.subtaskIdField];
+                            const currentErrorCount = (item.error_marks && item.error_marks.length) || 0;
+                            
+                            if (!subtaskMap.has(subtaskId)) {
+                                subtaskMap.set(subtaskId, {
+                                    item: JSON.parse(JSON.stringify(item)),
+                                    errorCount: currentErrorCount
+                                });
+                                subtaskOrder.push(subtaskId);
+                            } else {
+                                const existing = subtaskMap.get(subtaskId);
+                                
+                                // Use the item with more error marks
+                                if (currentErrorCount > existing.errorCount) {
+                                    subtaskMap.set(subtaskId, {
+                                        item: JSON.parse(JSON.stringify(item)),
+                                        errorCount: currentErrorCount
+                                    });
+                                }
+                            }
+                        });
+                    });
+
+                    return subtaskOrder.map(subtaskId => subtaskMap.get(subtaskId).item);
+                },
+                openPreviewModal() {
+                    this.showPreviewModal = true;
+                    this.previewPage = 0;
+                },
+                closePreviewModal() {
+                    this.showPreviewModal = false;
+                },
+                prevPage() {
+                    if (this.previewPage > 0) {
+                        this.previewPage--;
+                    }
+                },
+                nextPage() {
+                    if (this.previewPage < this.totalPages - 1) {
+                        this.previewPage++;
+                    }
+                },
+                downloadMergedData() {
+                    if (!this.mergedData) return;
+                    const blob = new Blob([JSON.stringify(this.mergedData, null, 2)], { type: 'application/json' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'merged_result.json';
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    URL.revokeObjectURL(url);
+                },
+                async processHtmlFile(file) {
+                    try {
+                        const text = await this.readFileAsText(file);
+                        const dataMatch = text.match(/const\s+data\s*=\s*(\[[\s\S]*?\])\s*;/);
+                        if (!dataMatch) {
+                            await this.showAlert('无法在HTML文件中找到 data 变量', 'error');
+                            return;
+                        }
+                        const dataStr = dataMatch[1];
+                        const data = JSON.parse(dataStr);
+                        
+                        this.videoClassification = [];
+                        this.isLoadingVideos = true;
+                        this.totalCount = data.length;
+                        this.loadedCount = 0;
+
+                        // Process asynchronously
+                        this.loadVideoDurations(data);
+                    } catch (error) {
+                        await this.showAlert('处理HTML文件失败：' + error.message, 'error');
+                    }
+                },
+                async loadVideoDurations(data) {
+                    for (let i = 0; i < data.length; i++) {
+                        const item = data[i];
+                        const videos = item.videos || [];
+                        let totalDuration = 0;
+                        let shotCount = 0;
+
+                        // Get duration from caption text for shot count
+                        const shotInfo = this.parseShotCount(item.caption_final || '');
+                        shotCount = shotInfo;
+
+                        // Load each video to get actual duration
+                        const durationPromises = videos.map(url => this.getVideoDuration(url));
+                        const durations = await Promise.all(durationPromises);
+                        totalDuration = durations.reduce((sum, d) => sum + d, 0);
+
+                        this.videoClassification.push({
+                            id: item.id,
+                            videos: videos,
+                            duration: parseFloat(totalDuration.toFixed(2)),
+                            shots: shotCount
+                        });
+
+                        this.loadedCount = i + 1;
+                    }
+
+                    this.isLoadingVideos = false;
+                    this.calculateVideoStats();
+                },
+                getVideoDuration(url) {
+                    return new Promise((resolve) => {
+                        const video = document.createElement('video');
+                        video.src = url;
+                        video.onloadedmetadata = () => {
+                            resolve(video.duration || 0);
+                        };
+                        video.onerror = () => {
+                            resolve(0);
+                        };
+                        // Timeout fallback
+                        setTimeout(() => resolve(0), 5000);
+                    });
+                },
+                parseShotCount(content) {
+                    if (!content) return 0;
+                    const regex = /第(\d+)个镜头/g;
+                    let match;
+                    let maxShot = 0;
+                    while ((match = regex.exec(content)) !== null) {
+                        const shotNum = parseInt(match[1]);
+                        if (shotNum > maxShot) maxShot = shotNum;
+                    }
+                    return maxShot;
+                },
+                calculateVideoStats() {
+                    this.durationRangesVideo.forEach(r => r.items = []);
+                    this.videoClassification.forEach((item, index) => {
+                        for (const range of this.durationRangesVideo) {
+                            if (item.duration >= range.min && item.duration < range.max) {
+                                range.items.push({ index: index + 1, ...item });
+                                break;
+                            }
+                        }
+                    });
+                },
+                readFileAsText(file) {
+                    return new Promise((resolve, reject) => {
+                        const reader = new FileReader();
+                        reader.onload = (e) => resolve(e.target.result);
+                        reader.onerror = () => reject(new Error('读取文件失败'));
+                        reader.readAsText(file);
+                    });
+                },
+                highlightErrors(item, errorMarks) {
+                    // Use final_content (JSON export format) or caption_final (HTML format)
+                    let content = item.final_content || item.caption_final || item.current_html || '';
+                    
+                    if (!errorMarks || errorMarks.length === 0) {
+                        return content;
+                    }
+
+                    // Deduplicate error marks by start+end to prevent overlapping issues
+                    const seen = new Set();
+                    const uniqueMarks = [];
+                    errorMarks.forEach(mark => {
+                        const key = mark.start + '|' + mark.end;
+                        if (!seen.has(key)) {
+                            seen.add(key);
+                            uniqueMarks.push(mark);
+                        }
+                    });
+
+                    // Sort marks by start position descending to apply from end to beginning
+                    const sortedMarks = uniqueMarks.sort((a, b) => b.start - a.start);
+
+                    sortedMarks.forEach(mark => {
+                        const start = parseInt(mark.start);
+                        const end = parseInt(mark.end);
+                        if (start >= 0 && end <= content.length && start < end) {
+                            const before = content.substring(0, start);
+                            const errorText = content.substring(start, end);
+                            const after = content.substring(end);
+                            content = before + `<span class="marked-error" title="${mark.comment || ''}">${errorText}</span>` + after;
+                        }
+                    });
+
+                    return content;
+                },
+                getDurationCategory(duration) {
+                    if (duration < 20) return '0-20秒';
+                    if (duration < 40) return '20-40秒';
+                    if (duration < 60) return '40-60秒';
+                    return '60秒+';
+                },
+                getDurationClass(duration) {
+                    if (duration < 20) return 'bg-green-100 text-green-700 px-2 py-0.5 rounded text-xs';
+                    if (duration < 40) return 'bg-blue-100 text-blue-700 px-2 py-0.5 rounded text-xs';
+                    if (duration < 60) return 'bg-orange-100 text-orange-700 px-2 py-0.5 rounded text-xs';
+                    return 'bg-red-100 text-red-700 px-2 py-0.5 rounded text-xs';
+                }
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>
